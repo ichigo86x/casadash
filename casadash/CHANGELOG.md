@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- **Trasferimenti tra conti in un passo:** nella dashboard il nuovo tipo *Trasferimento* (anche dal pulsante rapido) chiede *da* quale conto *a* quale e crea da solo l'uscita e l'entrata. I due movimenti sono collegati: modificandone uno si aggiorna l'altro, eliminandone uno si eliminano entrambi.
+- **Importazione, conto e tag per riga:** nell'anteprima ogni movimento ha il suo conto, il suo metodo di pagamento (conto, carta di credito, contanti) e i suoi tag, modificabili. Una barra applica conto, pagamento, tag o trasferimento a tutte le righe selezionate.
+- **Tag più leggibili nell'importazione:** colori diversi per conto, carta, contanti, trasferimento, tag da regola e tag liberi, con legenda e riepilogo per conto prima di importare.
+- **Giroconti importati:** per una riga segnata come trasferimento si sceglie l'altro conto e viene creato anche il movimento opposto (se non c'è già).
+
 ## 1.7.0
 
 - **Importazione manuale dalla banca:** in *Importa* si sceglie il conto collegato e il periodo, si legge e si controlla l'anteprima (con i possibili doppioni) prima di importare. È ora il modo predefinito di lavorare con la banca.

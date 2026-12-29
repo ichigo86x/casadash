@@ -5,7 +5,7 @@ import { client, db } from '$lib/server/db';
 import { categories, transactions } from '$lib/server/db/schema';
 import { getSetting, setSetting } from '$lib/server/settings';
 import { descriptionKey, parseDate, type Mapping } from '$lib/import';
-import { TRANSFER_TAG } from '$lib/transfers';
+import { TRANSFER_TAG, isTransferTags, newTransferPair, withAccount } from '$lib/transfers';
 import { matchRule, ruleTags } from '$lib/rules';
 import { loadActiveRules } from '$lib/server/rules';
 import { audit } from '$lib/server/audit';
@@ -14,7 +14,7 @@ import { readRange } from '$lib/server/openbanking';
 import { isValidDate } from '$lib/validate';
 import { bankConnections } from '$lib/server/db/schema';
 import { findSimilarIndexed, indexKnown, worst } from '$lib/duplicates';
-import { knownBetween, matchView, replaceMovement } from '$lib/server/duplicates';
+import { knownBetween, matchView, replaceMovement, similarInDb } from '$lib/server/duplicates';
 import type { Actions, PageServerLoad } from './$types';
 
 // Tag added to every imported movement, so an import can be found (and undone) from the search
@@ -23,8 +23,11 @@ const MAX_ROWS = 5000;
 
 // Rows read from the bank also carry its id and the other dates of the movement
 type IncomingRow = { date: string; description: string; amount: number; externalId?: string; altDates?: string[]; bookingDate?: string; valueDate?: string };
-// replaceId: the user chose to overwrite that existing movement instead of adding a new one
-type ImportRow = IncomingRow & { category: string; transfer?: boolean; tags?: string[]; replaceId?: number };
+// replaceId: the user chose to overwrite that existing movement instead of adding a new one.
+// account / paymentMethod: chosen for this row (otherwise the import's defaults).
+// transferTo: for a transfer, the other own account, where the opposite movement is created too.
+type ImportRow = IncomingRow & { category: string; transfer?: boolean; tags?: string[]; replaceId?: number; account?: string; paymentMethod?: string; transferTo?: string };
+const PAYMENT_METHODS = ['bancomat', 'credit_card', 'cash'];
 
 const cleanDate = (d: unknown) => (typeof d === 'string' && parseDate(d) === d ? d : null);
 const cleanDates = (v: unknown) => (Array.isArray(v) ? v.map(cleanDate).filter((d): d is string => !!d).slice(0, 6) : []);
@@ -160,12 +163,17 @@ export const actions: Actions = {
 		if (!rows) return fail(400, { error: 'Dati di importazione non validi.' });
 		if (rows.length === 0) return fail(400, { error: 'Nessuna riga selezionata.' });
 
+		const accounts = await getSetting<string[]>('account_tags', []);
 		const account = data.get('account')?.toString().trim() || '';
-		const paymentMethod = ['bancomat', 'credit_card', 'cash'].includes(String(data.get('payment_method')))
+		const paymentMethod = PAYMENT_METHODS.includes(String(data.get('payment_method')))
 			? String(data.get('payment_method'))
 			: 'bancomat';
 		// Statement lines are already charged, so card expenses are normally settled
-		const settled = paymentMethod === 'credit_card' ? (data.get('settled') === 'on' ? 1 : 0) : 1;
+		const cardSettled = data.get('settled') === 'on' ? 1 : 0;
+		// Each row may go to its own account and payment method; an unknown account falls back to the import's one
+		const rowAccount = (r: ImportRow) => (typeof r.account === 'string' && (r.account === '' || accounts.includes(r.account)) ? r.account : account);
+		const rowPayment = (r: ImportRow) => (typeof r.paymentMethod === 'string' && PAYMENT_METHODS.includes(r.paymentMethod) ? r.paymentMethod : paymentMethod);
+		const rowTags = (r: ImportRow) => (Array.isArray(r.tags) ? r.tags.map((t) => String(t).trim().slice(0, 50)).filter(Boolean).slice(0, 30) : []);
 		const validCategories = new Set((await db.select({ name: categories.name }).from(categories)).map((c) => c.name));
 		const batch = `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
 
@@ -173,45 +181,82 @@ export const actions: Actions = {
 		const replacing = rows.filter((r) => Number.isInteger(r.replaceId) && (r.replaceId as number) > 0);
 		let replaced = 0;
 		for (const r of replacing) {
-			const tags = [IMPORT_TAG, ...(account ? [account] : []), ...(Array.isArray(r.tags) ? r.tags.map((t) => String(t).trim().slice(0, 50)).filter(Boolean) : [])];
+			const tags = withAccount([IMPORT_TAG, ...rowTags(r)], rowAccount(r), accounts);
 			if (r.transfer) tags.push(TRANSFER_TAG);
 			if (await replaceMovement(r.replaceId as number, { description: String(r.description).slice(0, 500), amount: Math.round(Math.abs(r.amount) * 100) / 100, date: r.date, category: validCategories.has(r.category) ? r.category : undefined, tags })) replaced++;
 		}
 		const insertRows = rows.filter((r) => !replacing.includes(r));
 		const fromBank = data.get('source')?.toString() === 'bank';
 
-		const values = insertRows.map((r) => {
-			const tags = [IMPORT_TAG];
-			if (fromBank) tags.push('Banca');
-			if (account) tags.unshift(account);
-			for (const t of Array.isArray(r.tags) ? r.tags : []) {
-				const tag = String(t).trim().slice(0, 50);
-				if (tag && !tags.includes(tag)) tags.push(tag);
+		const categoryTypes = new Map((await db.select({ name: categories.name, type: categories.type }).from(categories)).map((c) => [c.name, c.type]));
+		type NewRow = typeof transactions.$inferInsert;
+		const counterparts: NewRow[] = [];
+		let counterpartsSkipped = 0;
+		const values: NewRow[] = [];
+		for (const r of insertRows) {
+			const acc = rowAccount(r);
+			const pay = rowPayment(r);
+			const base = [IMPORT_TAG, ...(fromBank ? ['Banca'] : [])];
+			for (const t of rowTags(r)) if (!base.some((b) => b.toLowerCase() === t.toLowerCase())) base.push(t);
+			const tags = withAccount(base, acc, accounts);
+			if (r.transfer && !isTransferTags(JSON.stringify(tags))) tags.push(TRANSFER_TAG);
+			const type = r.amount < 0 ? 'expense' : 'income';
+			const amount = Math.round(Math.abs(r.amount) * 100) / 100;
+			const description = String(r.description).slice(0, 500);
+
+			// A transfer to (or from) another own account: the opposite movement is created there as well,
+			// unless that account already has it (e.g. imported from its own statement)
+			let transferPair: string | null = null;
+			const other = typeof r.transferTo === 'string' ? r.transferTo : '';
+			if (r.transfer && other && accounts.includes(other) && other !== acc) {
+				const otherType = type === 'expense' ? 'income' : 'expense';
+				const existing = (await similarInDb({ date: r.date, amount, type: otherType, description, tags: [other] }))
+					.filter((m) => (m.known.tags ?? []).includes(other) && isTransferTags(JSON.stringify(m.known.tags ?? [])));
+				if (existing.length) counterpartsSkipped++;
+				else {
+					transferPair = newTransferPair();
+					counterparts.push({
+						type: otherType,
+						description,
+						amount,
+						date: r.date,
+						category: categoryTypes.get(r.category) === otherType ? r.category : 'Altro',
+						paymentMethod: 'bancomat',
+						tags: JSON.stringify(withAccount(tags.filter((t) => t !== 'Banca'), other, accounts)),
+						settled: 1,
+						importBatch: batch,
+						transferPair,
+						createdBy: locals.user!.id
+					});
+				}
 			}
-			if (r.transfer && !tags.some((t) => t.toLowerCase() === TRANSFER_TAG.toLowerCase())) tags.push(TRANSFER_TAG);
-			return {
-				type: r.amount < 0 ? 'expense' : 'income',
-				description: String(r.description).slice(0, 500),
-				amount: Math.round(Math.abs(r.amount) * 100) / 100,
+			values.push({
+				type,
+				description,
+				amount,
 				date: r.date,
 				category: validCategories.has(r.category) ? r.category : 'Altro',
-				paymentMethod,
+				paymentMethod: pay,
 				tags: JSON.stringify(tags),
-				settled,
+				settled: pay === 'credit_card' ? cardSettled : 1,
+				transferPair,
 				importBatch: batch,
 				// Bank rows keep the bank's id (so the same movement is never imported twice) and its other dates
 				externalId: fromBank && typeof r.externalId === 'string' ? r.externalId.slice(0, 200) : null,
 				bookingDate: fromBank ? cleanDate(r.bookingDate) : null,
 				valueDate: fromBank ? cleanDate(r.valueDate) : null,
 				createdBy: locals.user!.id
-			};
-		});
+			});
+		}
 
+		// The counterparts share the batch: undoing the import removes them too
+		const allValues = [...values, ...counterparts];
 		db.transaction((tx) => {
-			for (let i = 0; i < values.length; i += 200) {
-				tx.insert(transactions).values(values.slice(i, i + 200)).run();
+			for (let i = 0; i < allValues.length; i += 200) {
+				tx.insert(transactions).values(allValues.slice(i, i + 200)).run();
 			}
 		});
+		const usedAccounts = [...new Set(insertRows.map(rowAccount).filter(Boolean))];
 
 		// Remember the column mapping for the next file with the same layout
 		const signature = data.get('signature')?.toString();
@@ -230,16 +275,16 @@ export const actions: Actions = {
 		history.unshift({
 			batch,
 			at: new Date().toISOString(),
-			count: values.length,
-			account,
+			count: allValues.length,
+			account: usedAccounts.length > 1 ? usedAccounts.join(', ') : usedAccounts[0] || account,
 			user: locals.user!.displayName,
 			file: (data.get('file')?.toString() || '').slice(0, 120)
 		});
 		await setSetting('import_history', history.slice(0, HISTORY_SIZE));
 
 		if (replaced) await audit(locals.user, 'import.replaced', `${replaced} movimenti sostituiti da ${(data.get('file')?.toString() || '').slice(0, 80)}`);
-		console.log(`[IMPORT] ${values.length} movimenti importati da ${locals.user!.username}${account ? ` (conto ${account})` : ''}`);
-		return { imported: values.length, replaced, batch };
+		console.log(`[IMPORT] ${values.length} movimenti importati da ${locals.user!.username}${usedAccounts.length ? ` (conti ${usedAccounts.join(', ')})` : ''}${counterparts.length ? `, ${counterparts.length} contropartite di trasferimento` : ''}`);
+		return { imported: values.length, replaced, batch, counterparts: counterparts.length, counterpartsSkipped };
 	},
 
 	// Fixes a whole import after the fact: add or remove a tag, change category, account or payment method

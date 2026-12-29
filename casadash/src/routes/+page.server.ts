@@ -13,12 +13,24 @@ import { monthInsights } from '$lib/server/insights';
 import { dueSoon } from '$lib/server/deadlines';
 import { conflictCount } from '$lib/server/conflicts';
 import { hasTag, isTransfer, notTransfer } from '$lib/server/transfers';
+import { buildTransfer, isTransferTags, newTransferPair } from '$lib/transfers';
+import { parseTags } from '$lib/validate';
 import { getSetting } from '$lib/server/settings';
 import { loadActiveRules } from '$lib/server/rules';
 import { upcomingRecurring } from '$lib/server/wealth';
 import { accountBalances, creditCardUnsettled, expenseSum, financialPosition, incomeSum, monthOverview } from '$lib/server/stats';
 
 const PAGE_SIZES = [10, 15, 25, 50, 100];
+
+type TxRow = typeof transactions.$inferSelect;
+/** The rows plus the other movement of each transfer among them: the two legs are deleted together. */
+async function withTransferPartners(rows: TxRow[]): Promise<TxRow[]> {
+	const pairs = [...new Set(rows.map((r) => r.transferPair).filter((p): p is string => !!p))];
+	if (pairs.length === 0) return rows;
+	const partners = await db.select().from(transactions).where(inArray(transactions.transferPair, pairs));
+	const ids = new Set(rows.map((r) => r.id));
+	return [...rows, ...partners.filter((p) => !ids.has(p.id))];
+}
 
 
 /** Transaction list filters, read from the URL so the list survives reloads and back/forward. */
@@ -261,6 +273,44 @@ export const actions: Actions = {
 			return fail(500, { error: 'Errore salvataggio' });
 		}
 	},
+	// A transfer between two own accounts: one expense on the source, one income on the destination, linked
+	addTransfer: async ({ request, locals }) => {
+		if (!locals.user) return fail(401, { error: 'Non autorizzato' });
+		const data = await request.formData();
+		const extraTags = parseTags(data.get('tags'));
+		if (!extraTags) return fail(400, { error: 'Tag non validi', transferError: true });
+		const parsed = buildTransfer({
+			from: data.get('from')?.toString() || '',
+			to: data.get('to')?.toString() || '',
+			amount: data.get('amount')?.toString(),
+			date: data.get('date')?.toString(),
+			description: data.get('description')?.toString(),
+			tags: extraTags
+		}, await getSetting<string[]>('account_tags', []));
+		if ('error' in parsed) return fail(400, { error: parsed.error, transferError: true });
+		const t = parsed.value;
+		// A category called like the tag, if the family created one; otherwise "Altro" (transfers are not in the totals anyway)
+		const cats = await db.select({ name: categories.name, type: categories.type }).from(categories);
+		const categoryFor = (type: string) => cats.find((c) => c.type === type && c.name.toLowerCase() === 'trasferimento')?.name || 'Altro';
+		const pair = newTransferPair();
+		db.transaction((tx) => {
+			for (const leg of t.legs) {
+				tx.insert(transactions).values({
+					type: leg.type,
+					description: t.description,
+					amount: t.amount,
+					date: t.date,
+					category: categoryFor(leg.type),
+					paymentMethod: 'bancomat',
+					tags: JSON.stringify(leg.tags),
+					settled: 1,
+					transferPair: pair,
+					createdBy: locals.user!.id
+				}).run();
+			}
+		});
+		return { success: true, transfer: `Trasferimento di €${t.amount.toFixed(2).replace('.', ',')} da ${t.legs[0].account} a ${t.legs[1].account} registrato` };
+	},
 	editTransaction: async ({ request, locals }) => {
 		if (!locals.user) return fail(401, { error: 'Non autorizzato' });
 
@@ -271,7 +321,7 @@ export const actions: Actions = {
 		if ('error' in parsed) return fail(400, { error: parsed.error });
 		const v = parsed.value;
 
-		const [existing] = await db.select({ id: transactions.id }).from(transactions).where(eq(transactions.id, id)).limit(1);
+		const [existing] = await db.select({ id: transactions.id, transferPair: transactions.transferPair }).from(transactions).where(eq(transactions.id, id)).limit(1);
 		if (!existing) return fail(404, { error: 'Movimento non trovato' });
 
 		let receiptPath: string | null | undefined = undefined;
@@ -308,6 +358,12 @@ export const actions: Actions = {
 			if (receiptPath !== undefined) updateData.receiptPath = receiptPath;
 
 			await db.update(transactions).set(updateData).where(eq(transactions.id, id));
+			// The other leg of a transfer follows amount, date and description, so the two accounts stay consistent
+			if (existing.transferPair && isTransferTags(updateData.tags)) {
+				await db.update(transactions)
+					.set({ amount: v.amount, date: v.date, description: v.description, origAmount: v.origAmount, origCurrency: v.origCurrency, fxRate: v.fxRate })
+					.where(and(eq(transactions.transferPair, existing.transferPair), sql`${transactions.id} <> ${id}`));
+			}
 			return { success: true };
 		} catch (error) {
 			return fail(500, { error: 'Errore durante la modifica' });
@@ -319,11 +375,11 @@ export const actions: Actions = {
 		const data = await request.formData();
 		const id = parseInt(data.get('id')?.toString() || '0');
 		if (!id) return fail(400, { error: 'ID errato' });
-		const rows = await db.select().from(transactions).where(eq(transactions.id, id));
+		const rows = await withTransferPartners(await db.select().from(transactions).where(eq(transactions.id, id)));
 		const batch = await trashRows(rows);
-		await db.delete(transactions).where(eq(transactions.id, id));
+		await db.delete(transactions).where(inArray(transactions.id, rows.map((r) => r.id)));
 		if (rows[0]) await audit(locals.user, 'transaction.deleted', `${rows[0].description} ${rows[0].amount}`, getClientAddress());
-		return { success: true, deleted: batch, bulk: rows.length ? 'Movimento eliminato' : undefined };
+		return { success: true, deleted: batch, bulk: rows.length > 1 ? 'Trasferimento eliminato (entrambi i movimenti)' : rows.length ? 'Movimento eliminato' : undefined };
 	},
 	restoreDeleted: async ({ request, locals, getClientAddress }) => {
 		if (!locals.user) return fail(401, { error: 'Non autorizzato' });
@@ -349,10 +405,12 @@ export const actions: Actions = {
 		const rows = await db.select().from(transactions).where(inArray(transactions.id, ids));
 
 		if (op === 'delete') {
-			const batch = await trashRows(rows);
-			await db.delete(transactions).where(inArray(transactions.id, ids));
-			await audit(locals.user, 'transaction.bulk_deleted', `${rows.length} movimenti`, getClientAddress());
-			return { bulk: `${rows.length} movimenti eliminati`, deleted: batch };
+			const all = await withTransferPartners(rows);
+			const batch = await trashRows(all);
+			await db.delete(transactions).where(inArray(transactions.id, all.map((r) => r.id)));
+			await audit(locals.user, 'transaction.bulk_deleted', `${all.length} movimenti`, getClientAddress());
+			const extra = all.length - rows.length;
+			return { bulk: `${all.length} movimenti eliminati${extra ? ` (compresi ${extra} collegati a trasferimenti)` : ''}`, deleted: batch };
 		}
 		if (op === 'category') {
 			const [cat] = await db.select().from(categories).where(eq(categories.name, value)).limit(1);

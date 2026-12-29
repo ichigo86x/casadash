@@ -285,6 +285,9 @@ addColumn('transactions', 'booking_date', 'TEXT');
 addColumn('transactions', 'value_date', 'TEXT');
 // Automatic reading of a linked account: off unless switched on (manual import from the Import page is the default)
 addColumn('bank_connections', 'auto_sync', 'INTEGER NOT NULL DEFAULT 0');
+// Links the two movements of a transfer between own accounts (added in 1.8.0)
+addColumn('transactions', 'transfer_pair', 'TEXT');
+db.prepare('CREATE INDEX IF NOT EXISTS transactions_transfer_pair_idx ON transactions(transfer_pair);').run();
 db.prepare('CREATE INDEX IF NOT EXISTS transactions_external_idx ON transactions(external_id);').run();
 console.log("Checking for default admin user...");
 const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;

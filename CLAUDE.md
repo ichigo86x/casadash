@@ -18,7 +18,7 @@ npm ci
 cp .env.example .env
 npm run dev      # seed + Vite su :8081
 npm run check    # svelte-check
-npm test         # Vitest: tests/*.test.ts (solo logica pura: validate, csrf, subscriptions, insights, ocr, openbanking)
+npm test         # Vitest: tests/*.test.ts (solo logica pura: validate, csrf, subscriptions, insights, ocr, openbanking, transfers)
 npm run build && npm start   # produzione su :8099
 npm run lint     # prettier --check
 ```
@@ -31,7 +31,8 @@ Verifica sempre con `npm run check` (0 errori attesi; i warning a11y esistenti s
 
 - **Ingress**: link interni con `base` da `$app/paths` (`href="{base}/reports"`), redirect lato server con `appUrl(locals, '/x')`. Mai percorsi assoluti.
 - **Trasferimenti**: movimenti col tag `Trasferimento` spostano soldi tra conti ma NON sono entrate/uscite. Ogni query di totali/grafici/budget/report deve aggiungere `notTransfer` (`lib/server/transfers.ts`); i saldi dei conti invece li includono.
-- **Conti** = tag elencati nella setting `account_tags`. Il saldo di un conto = entrate − uscite dei movimenti con quel tag.
+- **Conti** = tag elencati nella setting `account_tags`. Il saldo di un conto = entrate − uscite dei movimenti con quel tag. Un movimento ha un solo conto: per assegnarlo usa `withAccount` (`lib/transfers.ts`).
+- **Trasferimenti tra conti** (dashboard `addTransfer`, import con `transferTo`): `buildTransfer` crea uscita + entrata con la stessa `transfer_pair`. Modifica di una gamba aggiorna importo/data/descrizione dell'altra; le eliminazioni passano da `withTransferPartners` (`+page.server.ts`) così si cestinano entrambe.
 - Le carte di credito hanno `settled` (0 = non ancora addebitata in banca).
 - Tutta la logica dei totali condivisa tra dashboard e sensori HA sta in `lib/server/stats.ts` (`monthOverview`, `accountBalances`, `creditCardUnsettled`, `financialPosition`). Un nuovo numero va qui, poi esposto in dashboard e in `sensors.ts`.
 - Settings chiave/valore JSON in tabella `settings` via `getSetting/setSetting`.

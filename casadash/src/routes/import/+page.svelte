@@ -3,6 +3,7 @@
 	import { deserialize, enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { applyMapping, guessHeaderRow, guessMapping, parseCsv, type Mapping, type ParsedRow } from '$lib/import';
+	import { TRANSFER_TAG } from '$lib/transfers';
 
 	let { data, form } = $props();
 	// Import whose "Modifica" panel is open
@@ -43,6 +44,13 @@
 		source: 'rule' | 'history' | null;
 		rule: string | null;
 		tags: string[];
+		// Tags that came from a rule (shown with the magic icon)
+		ruleTags: string[];
+		account: string;
+		paymentMethod: string;
+		// For a transfer: the other own account, where the opposite movement is created ('' = none)
+		transferTo: string;
+		addingTag: boolean;
 		editing: boolean;
 		showMatches: boolean;
 	};
@@ -58,6 +66,7 @@
 	let review: ReviewRow[] = $state([]);
 	let busy = $state(false);
 	let imported = $state<number | null>(null);
+	let importNote = $state('');
 
 	// Reading a period straight from a linked bank account (instead of a file)
 	const isoDay = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -73,6 +82,51 @@
 	let candidates = $derived(result.parsed.filter((r) => includeIncomes || r.amount < 0));
 	let selected = $derived(review.filter((r) => r.include));
 	let selectedExpense = $derived(selected.filter((r) => r.amount < 0).reduce((a, r) => a - r.amount, 0));
+	// How the selected rows are spread over the accounts, shown before importing
+	let perAccount = $derived(Object.entries(selected.reduce<Record<string, number>>((acc, r) => { const k = r.account || 'Nessun conto'; acc[k] = (acc[k] || 0) + 1; return acc; }, {})));
+	let counterpartCount = $derived(selected.filter((r) => r.transfer && r.transferTo).length);
+	let anyCard = $derived(selected.some((r) => r.paymentMethod === 'credit_card'));
+	// Suggestions for the tag fields: accounts and the transfer tag have their own controls
+	let tagSuggestions = $derived(data.knownTags.filter((t) => !data.accounts.includes(t) && t.toLowerCase() !== TRANSFER_TAG.toLowerCase() && t !== 'Importato' && t !== 'Banca'));
+
+	// The other account of a transfer: obvious when there is only one other account
+	const otherAccounts = (acc: string) => data.accounts.filter((a) => a !== acc);
+	const guessTransferTo = (acc: string) => (otherAccounts(acc).length === 1 ? otherAccounts(acc)[0] : '');
+	function setTransfer(r: ReviewRow, on: boolean) {
+		r.transfer = on;
+		if (on && !r.transferTo) r.transferTo = guessTransferTo(r.account);
+		if (!on) r.transferTo = '';
+	}
+	function setRowAccount(r: ReviewRow, acc: string) {
+		r.account = acc;
+		if (r.transferTo === acc) r.transferTo = guessTransferTo(acc);
+	}
+	function addRowTag(r: ReviewRow, raw: string) {
+		const tag = raw.trim().slice(0, 50);
+		if (!tag) return;
+		if (data.accounts.includes(tag)) return setRowAccount(r, tag);
+		if (tag.toLowerCase() === TRANSFER_TAG.toLowerCase()) return setTransfer(r, true);
+		if (!r.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) r.tags.push(tag);
+	}
+	function removeRowTag(r: ReviewRow, tag: string) {
+		r.tags = r.tags.filter((t) => t !== tag);
+	}
+
+	// Changes applied to every selected row at once
+	let bulkAccount = $state('');
+	let bulkPayment = $state('');
+	let bulkTag = $state('');
+	function applyBulk(kind: 'account' | 'payment' | 'addTag' | 'removeTag' | 'transfer' | 'noTransfer') {
+		for (const r of selected) {
+			if (kind === 'account' && bulkAccount) setRowAccount(r, bulkAccount === '-' ? '' : bulkAccount);
+			if (kind === 'payment' && bulkPayment) r.paymentMethod = bulkPayment;
+			if (kind === 'addTag') addRowTag(r, bulkTag);
+			if (kind === 'removeTag') removeRowTag(r, bulkTag.trim());
+			if (kind === 'transfer') setTransfer(r, true);
+			if (kind === 'noTransfer') setTransfer(r, false);
+		}
+		if (kind === 'addTag' || kind === 'removeTag') bulkTag = '';
+	}
 
 	async function readFile(file: File): Promise<string> {
 		const buffer = await file.arrayBuffer();
@@ -209,8 +263,18 @@
 			duplicate: string | null;
 			matches: Match[];
 		}[];
-		review = list.map((r, i) => ({
+		review = list.map((r, i) => {
+			const fromRule = suggestions[i].tags || [];
+			const ruleAccount = fromRule.find((t) => data.accounts.includes(t));
+			const rowAccount = ruleAccount || account;
+			const transfer = suggestions[i].transfer;
+			return {
 			...r,
+			account: rowAccount,
+			paymentMethod,
+			transferTo: transfer ? guessTransferTo(rowAccount) : '',
+			ruleTags: fromRule,
+			addingTag: false,
 			duplicate: suggestions[i].duplicate,
 			matches: suggestions[i].matches || [],
 			editing: false,
@@ -223,9 +287,10 @@
 			suggested: !!suggestions[i].category,
 			source: suggestions[i].source,
 			rule: suggestions[i].rule,
-			tags: suggestions[i].tags || [],
-			transfer: suggestions[i].transfer
-		}));
+			tags: fromRule.filter((t) => !data.accounts.includes(t) && t.toLowerCase() !== TRANSFER_TAG.toLowerCase()),
+			transfer
+		};
+		});
 	}
 
 	async function doImport() {
@@ -233,8 +298,10 @@
 		busy = true;
 		error = '';
 		const form = new FormData();
-		form.set('rows', JSON.stringify(selected.map(({ date, description, amount, category, transfer, tags, decision, replaceId, externalId, bookingDate, valueDate }) => ({
-			date, description, amount, category, transfer, tags, ...(decision === 'replace' && replaceId ? { replaceId } : {}),
+		form.set('rows', JSON.stringify(selected.map(({ date, description, amount, category, transfer, tags, decision, replaceId, externalId, bookingDate, valueDate, account: acc, paymentMethod: pay, transferTo }) => ({
+			date, description, amount, category, transfer, tags, account: acc, paymentMethod: pay,
+			...(transfer && transferTo ? { transferTo } : {}),
+			...(decision === 'replace' && replaceId ? { replaceId } : {}),
 			...(bankMode ? { externalId, bookingDate, valueDate } : {})
 		}))));
 		if (bankMode) form.set('source', 'bank');
@@ -250,6 +317,10 @@
 		busy = false;
 		if (res.type === 'success') {
 			imported = res.data?.imported as number;
+			importNote = [
+				res.data?.counterparts ? `Creati anche ${res.data.counterparts} movimenti di contropartita sugli altri conti per i trasferimenti.` : '',
+				res.data?.counterpartsSkipped ? `${res.data.counterpartsSkipped} contropartite erano già presenti e non sono state duplicate.` : ''
+			].filter(Boolean).join(' ');
 			review = [];
 			await invalidateAll();
 		} else {
@@ -289,6 +360,7 @@
 	{#if imported !== null}
 		<div class="panel" style="border-left:4px solid var(--accent-green);">
 			<p style="margin:0;"><i class="fas fa-check-circle" style="color:var(--accent-green);"></i> Importati <strong>{imported}</strong> movimenti con il tag <code>Importato</code>.</p>
+			{#if importNote}<p style="margin:6px 0 0;"><i class="fas fa-exchange-alt" style="color:var(--accent-blue);"></i> {importNote}</p>{/if}
 			<p class="muted" style="margin-top:6px;">Per rivederli usa la ricerca in <a href="{base}/">Dashboard</a> o filtra il tag <code>Importato</code> nei <a href="{base}/reports">Report</a>.</p>
 		</div>
 	{/if}
@@ -467,13 +539,13 @@
 	<div class="panel">
 		<h2><span class="step">3</span> Opzioni</h2>
 		<div class="grid">
-			<label>Conto
+			<label>Conto (predefinito)
 				<select bind:value={account}>
 					<option value="">Nessuno</option>
 					{#each data.accounts as a}<option value={a}>{a}</option>{/each}
 				</select>
 			</label>
-			<label>Metodo di pagamento
+			<label>Metodo di pagamento (predefinito)
 				<select bind:value={paymentMethod}>
 					<option value="bancomat">Conto / Bancomat</option>
 					<option value="credit_card">Carta di credito</option>
@@ -493,6 +565,7 @@
 				</label>
 			{/if}
 		</div>
+		<p class="muted">Conto e metodo valgono per tutte le righe; nell'anteprima puoi cambiarli riga per riga o per le righe selezionate.</p>
 		{#if data.accounts.length === 0}
 			<p class="muted">Suggerimento: elenca i tuoi conti in <a href="{base}/settings/categories">Categorie → Conti</a> per assegnare i movimenti importati al conto giusto.</p>
 		{/if}
@@ -509,15 +582,50 @@
 		<p class="muted">
 			La categoria viene da una <a href="{base}/settings/rules">regola</a> (<i class="fas fa-magic"></i>) o dai movimenti già registrati con la stessa descrizione (<i class="fas fa-history"></i>).
 			I possibili doppioni sono segnalati; quelli identici sono già esclusi.
-			Spunta <i class="fas fa-exchange-alt"></i> per i giroconti verso altri tuoi conti: non conteranno come uscite.
+			Spunta <i class="fas fa-exchange-alt"></i> per i giroconti verso altri tuoi conti: non conteranno come uscite e, scelto l'altro conto, viene creato anche il movimento opposto.
 		</p>
-		<div style="display:flex; gap:10px; margin:10px 0;">
+		<div class="legend">
+			<span class="pill account"><i class="fas fa-university"></i> conto</span>
+			<span class="pill card"><i class="fas fa-credit-card"></i> carta di credito</span>
+			<span class="pill cash"><i class="fas fa-coins"></i> contanti</span>
+			<span class="pill transfer"><i class="fas fa-exchange-alt"></i> {TRANSFER_TAG}</span>
+			<span class="pill rule"><i class="fas fa-magic"></i> da regola</span>
+			<span class="pill">tag</span>
+			<span class="muted">Ogni movimento riceve anche <code>Importato</code>{bankMode ? ' e Banca' : ''}.</span>
+		</div>
+		<div class="bulk-bar">
 			<button type="button" class="chip" onclick={() => setAll(true)}>Seleziona tutti</button>
 			<button type="button" class="chip" onclick={() => setAll(false)}>Deseleziona tutti</button>
+			<span class="muted bulk-title">Ai {selected.length} selezionati:</span>
+			{#if data.accounts.length}
+				<span class="bulk-item">
+					<select bind:value={bulkAccount} aria-label="Conto per i selezionati">
+						<option value="">Conto…</option>
+						{#each data.accounts as a}<option value={a}>{a}</option>{/each}
+						<option value="-">Nessun conto</option>
+					</select>
+					<button type="button" class="chip" disabled={!bulkAccount || !selected.length} onclick={() => applyBulk('account')}><i class="fas fa-university"></i> Assegna</button>
+				</span>
+			{/if}
+			<span class="bulk-item">
+				<select bind:value={bulkPayment} aria-label="Pagamento per i selezionati">
+					<option value="">Pagamento…</option>
+					{#each Object.entries(paymentLabels) as [k, l]}<option value={k}>{l}</option>{/each}
+				</select>
+				<button type="button" class="chip" disabled={!bulkPayment || !selected.length} onclick={() => applyBulk('payment')}><i class="fas fa-credit-card"></i> Assegna</button>
+			</span>
+			<span class="bulk-item">
+				<input bind:value={bulkTag} list="import-tags" placeholder="Tag" aria-label="Tag per i selezionati" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyBulk('addTag'); } }}>
+				<button type="button" class="chip" disabled={!bulkTag.trim() || !selected.length} onclick={() => applyBulk('addTag')}><i class="fas fa-plus"></i></button>
+				<button type="button" class="chip" disabled={!bulkTag.trim() || !selected.length} onclick={() => applyBulk('removeTag')} title="Togli questo tag"><i class="fas fa-minus"></i></button>
+			</span>
+			<button type="button" class="chip" disabled={!selected.length} onclick={() => applyBulk('transfer')}><i class="fas fa-exchange-alt"></i> Trasferimento</button>
+			<button type="button" class="chip" disabled={!selected.length} onclick={() => applyBulk('noTransfer')}>Non trasferimento</button>
 		</div>
+		<datalist id="import-tags">{#each tagSuggestions as t}<option value={t}></option>{/each}</datalist>
 		<div class="table-responsive">
 			<table>
-				<thead><tr><th></th><th>Data</th><th>Descrizione</th><th>Importo</th><th>Categoria</th><th title="Trasferimento tra conti"><i class="fas fa-exchange-alt"></i></th></tr></thead>
+				<thead><tr><th></th><th>Data</th><th>Descrizione</th><th>Importo</th><th>Categoria</th><th>Conto, pagamento e tag</th><th title="Trasferimento tra conti"><i class="fas fa-exchange-alt"></i></th></tr></thead>
 				<tbody>
 					{#each review as r}
 						<tr class:dim={!r.include}>
@@ -580,16 +688,77 @@
 								{:else if r.source === 'history'}
 									<i class="fas fa-history muted" title="Categoria suggerita dai movimenti con la stessa descrizione"></i>
 								{/if}
-								{#each r.tags as t}<span class="flag" style="background:var(--bg-secondary);">{t}</span>{/each}
 							</td>
-							<td><input type="checkbox" bind:checked={r.transfer} aria-label="Trasferimento"></td>
+							<td class="tags-cell">
+								<div class="row-controls">
+									{#if data.accounts.length}
+										<label class="pill account select-pill" title="Conto su cui conta il movimento">
+											<i class="fas fa-university"></i>
+											<select value={r.account} onchange={(e) => setRowAccount(r, e.currentTarget.value)} aria-label="Conto">
+												<option value="">nessun conto</option>
+												{#each data.accounts as a}<option value={a}>{a}</option>{/each}
+											</select>
+										</label>
+									{/if}
+									<label class="pill select-pill {r.paymentMethod === 'credit_card' ? 'card' : r.paymentMethod === 'cash' ? 'cash' : 'method'}" title="Metodo di pagamento">
+										<i class="fas {r.paymentMethod === 'credit_card' ? 'fa-credit-card' : r.paymentMethod === 'cash' ? 'fa-coins' : 'fa-money-check'}"></i>
+										<select bind:value={r.paymentMethod} aria-label="Metodo di pagamento">
+											{#each Object.entries(paymentLabels) as [k, l]}<option value={k}>{l}</option>{/each}
+										</select>
+									</label>
+								</div>
+								<div class="pills">
+									{#if r.transfer}<span class="pill transfer"><i class="fas fa-exchange-alt"></i> {TRANSFER_TAG}</span>{/if}
+									{#each r.tags as t (t)}
+										<span class="pill {r.ruleTags.includes(t) ? 'rule' : ''}" title={r.ruleTags.includes(t) ? `Da regola «${r.rule}»` : ''}>
+											{#if r.ruleTags.includes(t)}<i class="fas fa-magic"></i>{/if}{t}
+											<button type="button" class="pill-x" onclick={() => removeRowTag(r, t)} aria-label="Togli il tag {t}"><i class="fas fa-times"></i></button>
+										</span>
+									{/each}
+									{#if r.addingTag}
+										<input
+											class="tag-input"
+											list="import-tags"
+											placeholder="tag + Invio"
+											use:autofocus
+											aria-label="Nuovo tag"
+											onkeydown={(e) => {
+												if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addRowTag(r, e.currentTarget.value); e.currentTarget.value = ''; }
+												if (e.key === 'Escape') r.addingTag = false;
+											}}
+											onblur={(e) => { addRowTag(r, e.currentTarget.value); r.addingTag = false; }}
+										>
+									{:else}
+										<button type="button" class="pill add" onclick={() => (r.addingTag = true)}><i class="fas fa-plus"></i> tag</button>
+									{/if}
+								</div>
+							</td>
+							<td class="transfer-cell">
+								<input type="checkbox" checked={r.transfer} onchange={(e) => setTransfer(r, e.currentTarget.checked)} aria-label="Trasferimento">
+								{#if r.transfer && data.accounts.length}
+									<label class="counter {r.transferTo ? '' : 'missing'}" title={r.amount < 0 ? 'Conto su cui arrivano i soldi: lì viene creata l\'entrata' : 'Conto da cui arrivano i soldi: lì viene creata l\'uscita'}>
+										<span>{r.amount < 0 ? 'verso' : 'da'}</span>
+										<select bind:value={r.transferTo} aria-label="Altro conto del trasferimento">
+											<option value="">solo questo movimento</option>
+											{#each otherAccounts(r.account) as a}<option value={a}>{a}</option>{/each}
+										</select>
+									</label>
+								{/if}
+							</td>
 						</tr>
 					{/each}
 				</tbody>
 			</table>
 		</div>
 		<div style="display:flex; justify-content:space-between; align-items:center; margin-top:15px; flex-wrap:wrap; gap:10px;">
-			<span class="muted">Selezionati {selected.length} su {review.length} · uscite {formatEuro(selectedExpense)}</span>
+			<span class="muted">
+				Selezionati {selected.length} su {review.length} · uscite {formatEuro(selectedExpense)}
+				{#if perAccount.length}<br>{#each perAccount as [a, n], i}{i ? ' · ' : ''}<strong>{a}</strong> {n}{/each}{/if}
+				{#if counterpartCount}<br><i class="fas fa-exchange-alt"></i> {counterpartCount} trasferimenti creeranno anche il movimento sull'altro conto{/if}
+			</span>
+			{#if anyCard}
+				<label class="check-inline"><input type="checkbox" bind:checked={settled}> Spese con carta già addebitate in banca</label>
+			{/if}
 			<button type="button" class="btn-submit btn-auto btn-primary-action" disabled={busy || selected.length === 0} onclick={doImport}>
 				<i class="fas {busy ? 'fa-spinner fa-spin' : 'fa-file-import'}"></i> Importa {selected.length} movimenti
 			</button>
@@ -633,4 +802,34 @@
 	.decision { font-size:0.8rem; padding:2px 6px; margin-left:6px; }
 	.matches { margin-top:6px; padding:8px 10px; border-radius:8px; background:var(--bg-secondary); border:1px solid var(--border-color); font-size:0.8rem; display:flex; flex-direction:column; gap:4px; }
 	.match { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; }
+	/* Tags of the preview: one colour per kind, so account, card and transfer stand out from free tags */
+	.legend { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0; }
+	.pill { display:inline-flex; align-items:center; gap:4px; font-size:0.72rem; padding:2px 8px; border-radius:10px; background:var(--bg-secondary); color:var(--text-primary); border:1px solid var(--border-color); white-space:nowrap; line-height:1.4; }
+	.pill i { font-size:0.65rem; }
+	.pill.account { background:rgba(67, 97, 238, 0.12); color:var(--accent-blue); border-color:rgba(67, 97, 238, 0.35); }
+	.pill.card { background:rgba(230, 126, 34, 0.14); color:#e67e22; border-color:rgba(230, 126, 34, 0.4); }
+	.pill.cash { background:rgba(46, 204, 113, 0.12); color:var(--accent-green); border-color:rgba(46, 204, 113, 0.35); }
+	.pill.method { color:var(--text-muted); }
+	.pill.transfer { background:rgba(52, 152, 219, 0.15); color:var(--accent-blue); border-color:var(--accent-blue); font-weight:600; }
+	.pill.rule { border-style:dashed; }
+	.pill.rule i.fa-magic { color:var(--accent-blue); }
+	.pill.add { cursor:pointer; border-style:dashed; color:var(--text-muted); background:none; font:inherit; font-size:0.72rem; }
+	.pill-x { background:none; border:none; padding:0 0 0 2px; color:inherit; opacity:0.6; cursor:pointer; font-size:0.65rem; }
+	.pill-x:hover { opacity:1; }
+	.select-pill { padding:0 4px 0 8px; cursor:pointer; }
+	.select-pill select { border:none; background:transparent; color:inherit; font-size:0.72rem; padding:2px 0; height:auto; min-width:0; width:auto; box-shadow:none; cursor:pointer; }
+	.tags-cell { white-space:normal; min-width:200px; max-width:280px; }
+	.row-controls { display:flex; flex-wrap:wrap; gap:4px; margin-bottom:4px; }
+	.pills { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+	.tag-input { font-size:0.75rem; padding:2px 6px; width:110px; height:auto; }
+	.transfer-cell { white-space:normal; min-width:40px; }
+	.counter { display:flex; flex-direction:column; gap:2px; font-size:0.72rem; color:var(--accent-blue); margin-top:4px; }
+	.counter select { font-size:0.75rem; padding:2px 4px; height:auto; max-width:150px; }
+	.counter.missing select { border-color:#e67e22; }
+	.bulk-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; padding:8px 10px; border-radius:8px; background:var(--bg-secondary); }
+	.bulk-title { margin-left:6px; }
+	.bulk-item { display:inline-flex; gap:4px; align-items:center; }
+	.bulk-item select, .bulk-item input { font-size:0.8rem; padding:3px 6px; height:auto; width:auto; max-width:150px; }
+	.chip:disabled { opacity:0.5; cursor:default; }
+	.check-inline { display:flex; gap:6px; align-items:center; font-size:0.85rem; margin:0; }
 </style>

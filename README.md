@@ -14,6 +14,7 @@ CasaDash è un'applicazione web self-hosted per la gestione del budget familiare
 
 - [Funzionalità](#funzionalità)
   - [Conti e trasferimenti](#conti-e-trasferimenti)
+  - [Importazione (`/import`)](#importazione-import)
 - [Stack tecnologico](#stack-tecnologico)
 - [Struttura del repository](#struttura-del-repository)
 - [Installazione](#installazione)
@@ -49,6 +50,7 @@ CasaDash è un'applicazione web self-hosted per la gestione del budget familiare
   - campi: tipo, descrizione, importo, data, categoria, metodo di pagamento, tag;
   - metodi di pagamento: **bancomat**, **contanti**, **carta di credito**;
   - **tag liberi** con suggerimenti, più pulsanti rapidi per `Trasferimento` e per i conti;
+  - tipo **Trasferimento**: da un conto a un altro, crea in un colpo l'uscita e l'entrata collegate (vedi [Conti e trasferimenti](#conti-e-trasferimenti));
   - **autocompletamento della descrizione** dai movimenti precedenti;
   - **allegato ricevuta** (immagine o PDF), visualizzabile e rimovibile;
   - **annulla eliminazione**: i movimenti eliminati si ripristinano per 30 giorni dal messaggio di conferma;
@@ -97,6 +99,22 @@ CasaDash è un'applicazione web self-hosted per la gestione del budget familiare
 - **Pulizia:** in fondo alla pagina si eliminano i movimenti con il tag `Banca` (tutti, di un conto o di un periodo); si recuperano per 30 giorni con *Annulla*.
 - **Date:** un acquisto con carta può essere registrato dalla banca giorni dopo. Se la descrizione contiene la data dell'operazione (es. `POS 13/11/2026`) il movimento prende quella data; la data di registrazione e la data valuta restano salvate. La ricerca per periodo e il controllo dei doppioni considerano tutte e tre.
 - Non tutte le banche espongono tutto: carte di credito e PayPal spesso non sono disponibili; in quel caso resta l'importazione da file.
+
+### Conti e trasferimenti
+- I **conti** sono i tag elencati in *Categorie → Conti* (ad esempio `BancoPosta`, `Libretto`, `PayPal`). Il saldo di un conto = entrate − uscite dei movimenti con quel tag. Un movimento appartiene a un solo conto.
+- Un **trasferimento** sposta soldi tra due conti della famiglia: ha il tag `Trasferimento`, cambia i saldi dei conti ma non conta come entrata o uscita in totali, grafici, budget, report e sensori.
+- **Nuovo trasferimento** (dashboard, tipo *Trasferimento* o pulsante rapido `Trasferimento`): si sceglie *Da conto* e *A conto*, importo, data e, se si vuole, descrizione e altri tag. CasaDash crea **due movimenti collegati**: l'uscita dal primo conto e l'entrata nel secondo.
+- I due movimenti restano collegati: modificando importo, data o descrizione di uno si aggiorna anche l'altro; eliminandone uno si eliminano entrambi (e *Annulla* li ripristina entrambi).
+- Con un solo conto definito (o senza conti) il pulsante `Trasferimento` aggiunge solo il tag al movimento, come prima.
+
+### Importazione (`/import`)
+- Da file CSV, Excel o LibreOffice (colonne riconosciute da sole e ricordate per lo stesso formato), oppure leggendo un periodo da un conto collegato.
+- **Opzioni predefinite:** conto, metodo di pagamento e categorie predefinite valgono per tutte le righe.
+- **Anteprima riga per riga:** per ogni movimento si sceglie la categoria, il **conto** su cui conta, il **metodo di pagamento** (conto/bancomat, carta di credito, contanti) e i **tag** (aggiunti con *+ tag*, tolti con la ×). I tag sono colorati per tipo: conto, carta, contanti, trasferimento, tag da regola (bordo tratteggiato con la bacchetta) e tag liberi. Ogni movimento riceve anche `Importato` (e `Banca` se letto dalla banca).
+- **Modifiche ai selezionati:** dalla barra sopra la tabella si assegnano in un colpo conto, metodo di pagamento, un tag (aggiunto o tolto) o il segno di trasferimento a tutte le righe selezionate.
+- **Trasferimenti:** spuntando ⇄ si sceglie l'altro conto (*verso* per un'uscita, *da* per un'entrata; proposto da solo se c'è un solo altro conto). All'importazione viene creato anche il movimento opposto sull'altro conto, collegato. Se quel conto ha già il movimento (ad esempio importato dal suo estratto conto) non viene duplicato. Con *solo questo movimento* si registra solo la riga importata.
+- Sotto la tabella il riepilogo mostra quante righe vanno su ogni conto e quante contropartite saranno create. Se ci sono spese con carta si indica se sono già addebitate.
+- **Importazioni recenti:** *Vedi*, *Modifica* in blocco e *Annulla* (che elimina anche le contropartite create).
 
 ### Doppioni tra fonti diverse
 Lo stesso pagamento può comparire due volte: un acquisto PayPal e il suo addebito sul conto, una spesa con carta e l'addebito mensile, un movimento digitato a mano e poi importato. CasaDash confronta ogni movimento nuovo con quelli già registrati, **da qualsiasi fonte** (altre importazioni, collegamento bancario, inserimento manuale), a parità di tipo e importo:
@@ -227,7 +245,7 @@ Il repository segue il formato dei **repository di add-on Home Assistant**: nell
     └── src/
         ├── hooks.server.ts   # Sessione, controllo accessi, attività orarie (ricorrenti, backup)
         ├── lib/dates.ts      # Date locali e calcolo delle scadenze ricorrenti
-        ├── lib/transfers.ts  # Tag "Trasferimento" (condiviso con il browser)
+        ├── lib/transfers.ts  # Tag "Trasferimento", conto di un movimento, trasferimenti tra conti (condiviso con il browser)
         ├── lib/import.ts     # Lettura dei CSV bancari: separatore, date, importi, colonne
         ├── lib/rules.ts      # Confronto delle regole automatiche (condiviso con il browser)
         ├── lib/server/
@@ -425,7 +443,7 @@ Lo schema viene creato e aggiornato a ogni avvio da `seed.js`, che aggiunge tabe
 |---|---|
 | `users` | username, hash della password, segreto TOTP opzionale, nome visualizzato, ruolo (`admin`/`member`), obbligo di cambio password, utente Home Assistant collegato |
 | `sessions` | sessioni attive e verifiche MFA in corso (solo l'hash SHA-256 del token), con scadenza |
-| `transactions` | tipo (`income`/`expense`), descrizione, importo, data, categoria, metodo di pagamento, tag (JSON), ricevuta, stato del saldo della carta di credito, lotto di importazione, autore |
+| `transactions` | tipo (`income`/`expense`), descrizione, importo, data, categoria, metodo di pagamento, tag (JSON), ricevuta, stato del saldo della carta di credito, lotto di importazione, collegamento tra i due movimenti di un trasferimento (`transfer_pair`), autore |
 | `recurring_transactions` | regole ricorrenti: frequenza, prossima scadenza, giorno del mese di riferimento, attiva/disattiva |
 | `budgets` | tipo di periodo (`monthly`, `annual`, `annual-category`), anno, mese, categoria (`Totale` = complessivo), importo |
 | `categories` | nome, tipo, colore, icona |
@@ -451,7 +469,7 @@ npm run dev          # esegue seed.js e avvia Vite su http://localhost:8081
 | `npm start` | Avvio di produzione tramite `start.mjs` |
 | `npm run seed` | Solo migrazioni e dati iniziali |
 | `npm run check` | Type-check con svelte-check |
-| `npm test` | Test unitari (Vitest): validazioni, CSRF, importazione, rilevamento abbonamenti, anomalie, OCR, Open Banking |
+| `npm test` | Test unitari (Vitest): validazioni, CSRF, importazione, trasferimenti, rilevamento abbonamenti, anomalie, OCR, Open Banking |
 | `npm run lint` / `npm run format` | Prettier |
 | `npm run db:generate` / `db:migrate` / `db:push` / `db:studio` | drizzle-kit |
 

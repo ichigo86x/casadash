@@ -51,6 +51,8 @@ export const transactions = sqliteTable('transactions', {
 	// Booking day and value day, when they differ from the day of the operation (bank movements)
 	bookingDate: text('booking_date'),
 	valueDate: text('value_date'),
+	// Shared by the two movements of a transfer between own accounts (out of one, into the other)
+	transferPair: text('transfer_pair'),
 	createdAt: text('created_at').default('CURRENT_TIMESTAMP')
 }, (table) => ({
 	dateIdx: index('date_idx').on(table.date),

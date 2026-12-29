@@ -32,8 +32,35 @@
 	}
 
 	// Transaction form state
-	let formType: 'income' | 'expense' = $state('expense');
+	let formType: 'income' | 'expense' | 'transfer' = $state('expense');
 	let newPaymentMethod: string = $state('bancomat');
+
+	// Transfer between two own accounts: two linked movements (out of one, into the other)
+	let accountNames = $derived(data.accounts.map((a) => a.tag));
+	let transferFrom = $state('');
+	let transferTo = $state('');
+	let transferAmount = $state('');
+	let transferDescription = $state('');
+	let transferMessage = $state('');
+	let transferTags: string[] = $state([]);
+	let transferError = $derived(form && 'transferError' in form && form.transferError ? String(form.error) : '');
+	function openTransfer() {
+		// What was already typed in the movement form is carried over
+		const desc = (document.getElementById('description') as HTMLInputElement | null)?.value.trim() || '';
+		const amount = (document.getElementById('amount') as HTMLInputElement | null)?.value || '';
+		if (desc && !transferDescription) transferDescription = desc;
+		if (amount && !transferAmount) transferAmount = amount;
+		// The account already tagged is the most likely source
+		const tagged = currentTags.find((t) => accountNames.includes(t));
+		if (!accountNames.includes(transferFrom)) transferFrom = tagged || accountNames[0] || '';
+		if (!accountNames.includes(transferTo) || transferTo === transferFrom) transferTo = accountNames.find((a) => a !== transferFrom) || '';
+		transferTags = currentTags.filter((t) => t !== TRANSFER_TAG && !accountNames.includes(t));
+		transferMessage = '';
+		formType = 'transfer';
+	}
+	function swapTransfer() {
+		[transferFrom, transferTo] = [transferTo, transferFrom];
+	}
 
     // Editing State
     let editingTransaction: any = $state(null);
@@ -89,6 +116,7 @@
 	let categoryTouched = false;
 	let appliedRule: string | null = $state(null);
 	function applyRules(description: string) {
+		if (formType === 'transfer') return;
 		const rule = matchRule(data.rules, description, formType);
 		appliedRule = rule ? rule.pattern : null;
 		if (!rule) return;
@@ -107,14 +135,12 @@
 		else tags.push(tag);
 	}
 
-	function handleTagInput(e: KeyboardEvent, isEdit = false) {
+	function handleTagInput(e: KeyboardEvent, isEdit = false, list?: string[]) {
 		if (e.key === 'Enter' || e.key === ',') {
 			e.preventDefault();
 			const val = (e.target as HTMLInputElement).value.trim();
-			if (val) {
-				if (isEdit && !editTags.includes(val)) editTags.push(val);
-				if (!isEdit && !currentTags.includes(val)) currentTags.push(val);
-			}
+			const target = list ?? (isEdit ? editTags : currentTags);
+			if (val && !target.includes(val)) target.push(val);
 			(e.target as HTMLInputElement).value = '';
 		}
 	}
@@ -175,7 +201,8 @@
         editingTransaction = null;
     }
 
-	function setType(type: 'income' | 'expense') {
+	function setType(type: 'income' | 'expense' | 'transfer') {
+		if (type === 'transfer') return openTransfer();
 		formType = type;
 	}
 
@@ -680,7 +707,7 @@
                 <span><i class="fas fa-plus-circle"></i> Nuova Transazione</span>
             </h2>
 
-            {#if form?.error}
+            {#if form?.error && !transferError}
                 <div class="error-msg" style="background:var(--accent-red-glow); color:var(--accent-red); padding:12px; border-radius:8px; margin-bottom:15px; font-weight:500;">
                     <i class="fas fa-exclamation-circle"></i> {form.error}
                 </div>
@@ -694,7 +721,82 @@
 				<button type="button" class="type-btn {formType === 'income' ? 'active' : ''}" data-type="income" onclick={() => setType('income')}>
 					<i class="fas fa-arrow-down"></i> Entrata
 				</button>
+				<button type="button" class="type-btn {formType === 'transfer' ? 'active' : ''}" data-type="transfer" onclick={() => setType('transfer')} title="Spostamento tra due tuoi conti: crea l'uscita da uno e l'entrata nell'altro">
+					<i class="fas fa-exchange-alt"></i> Trasferimento
+				</button>
 			</div>
+
+			{#if formType === 'transfer'}
+			{#if transferMessage}
+				<div class="transfer-ok"><i class="fas fa-check-circle"></i> {transferMessage}</div>
+			{/if}
+			{#if accountNames.length < 2}
+				<p class="month-note">
+					Per un trasferimento servono almeno due conti. Elencali in <a href="{base}/settings/categories">Categorie → Conti</a>
+					(ad esempio <em>BancoPosta</em> e <em>Libretto</em>).
+				</p>
+			{:else}
+			<form method="POST" action="?/addTransfer" use:enhance={() => async ({ result, update }) => {
+				await update({ reset: false });
+				if (result.type !== 'success') return;
+				transferMessage = String(result.data?.transfer || 'Trasferimento registrato');
+				transferAmount = '';
+				transferDescription = '';
+				transferTags = [];
+			}}>
+				<div class="transfer-accounts">
+					<div class="form-group">
+						<label for="transfer_from">Da conto</label>
+						<select id="transfer_from" name="from" bind:value={transferFrom} required>
+							{#each accountNames as a}<option value={a}>{a}</option>{/each}
+						</select>
+					</div>
+					<button type="button" class="swap-btn" onclick={swapTransfer} title="Inverti i conti" aria-label="Inverti i conti"><i class="fas fa-arrow-right"></i></button>
+					<div class="form-group">
+						<label for="transfer_to">A conto</label>
+						<select id="transfer_to" name="to" bind:value={transferTo} required>
+							{#each accountNames as a}<option value={a} disabled={a === transferFrom}>{a}</option>{/each}
+						</select>
+					</div>
+				</div>
+				<div class="form-row">
+					<div class="form-group">
+						<label for="transfer_amount">Importo (€)</label>
+						<input type="number" id="transfer_amount" name="amount" min="0.01" step="0.01" required placeholder="0,00" bind:value={transferAmount}>
+					</div>
+					<div class="form-group">
+						<label for="transfer_date">Data</label>
+						<input type="date" id="transfer_date" name="date" required value={localDateString()}>
+					</div>
+				</div>
+				<div class="form-group">
+					<label for="transfer_description">Descrizione <small class="muted-note">(facoltativa)</small></label>
+					<input type="text" id="transfer_description" name="description" maxlength="200" bind:value={transferDescription} placeholder="{TRANSFER_TAG} {transferFrom || 'A'} → {transferTo || 'B'}">
+				</div>
+				<div class="form-group">
+					<label for="transfer_tag_input">Altri tag <small class="muted-note">(facoltativi, premi Invio)</small></label>
+					<div class="tags-input-container">
+						{#each transferTags as t, i}
+							<span class="tag-pill">{t} <button type="button" onclick={() => transferTags.splice(i, 1)} aria-label="Togli il tag {t}"><i class="fas fa-times"></i></button></span>
+						{/each}
+						<input type="text" id="transfer_tag_input" placeholder="Aggiungi tag..." list="tags_list" onkeydown={(e) => handleTagInput(e, false, transferTags)}>
+						<input type="hidden" name="tags" value={JSON.stringify(transferTags)}>
+					</div>
+				</div>
+				{#if transferError}
+					<div class="error-msg" style="background:var(--accent-red-glow); color:var(--accent-red); padding:10px; border-radius:8px; margin-bottom:12px;"><i class="fas fa-exclamation-circle"></i> {transferError}</div>
+				{/if}
+				<div class="transfer-preview">
+					<div><span class="type-badge type-transfer">out</span> <strong>{transferFrom || '—'}</strong> <span class="expense-amount">−{formatEuro(+transferAmount || 0)}</span></div>
+					<div><span class="type-badge type-transfer">in</span> <strong>{transferTo || '—'}</strong> <span class="income-amount">+{formatEuro(+transferAmount || 0)}</span></div>
+					<small>Due movimenti collegati con il tag <code>{TRANSFER_TAG}</code>: cambiano i saldi dei conti ma non contano come entrate o uscite. Modificando o eliminando uno dei due si aggiorna anche l'altro.</small>
+				</div>
+				<button type="submit" class="btn-submit transfer-mode" disabled={!transferFrom || !transferTo || transferFrom === transferTo}>
+					<i class="fas fa-exchange-alt"></i> Registra trasferimento
+				</button>
+			</form>
+			{/if}
+			{:else}
 
 			<form method="POST" action="?/addTransaction" enctype="multipart/form-data" use:enhance={({ formData }) => {
 				if (compressedReceiptBlob) {
@@ -735,7 +837,7 @@
 						<input type="hidden" name="tags" value={JSON.stringify(currentTags)}>
 					</div>
 					<div class="quick-tags">
-						<button type="button" class="quick-tag {currentTags.includes(TRANSFER_TAG) ? 'on' : ''}" onclick={() => toggleTag(currentTags, TRANSFER_TAG)} title="Spostamento tra conti: non conta come entrata o uscita">
+						<button type="button" class="quick-tag {currentTags.includes(TRANSFER_TAG) ? 'on' : ''}" onclick={() => (currentTags.includes(TRANSFER_TAG) || accountNames.length < 2 ? toggleTag(currentTags, TRANSFER_TAG) : openTransfer())} title={accountNames.length < 2 ? 'Spostamento tra conti: non conta come entrata o uscita' : 'Spostamento tra due tuoi conti: chiede da dove a dove e crea i due movimenti'}>
 							<i class="fas fa-exchange-alt"></i> {TRANSFER_TAG}
 						</button>
 						{#each data.accounts as a}
@@ -855,6 +957,7 @@
 					<i class="fas fa-save"></i> Aggiungi {formType === 'income' ? 'Entrata' : 'Uscita'}
 				</button>
 			</form>
+			{/if}
 
 		</div>
 
@@ -1185,6 +1288,9 @@
         }}>
             <input type="hidden" name="id" value={editingTransaction.id}>
             <input type="hidden" name="type" value={editingTransaction.type}>
+            {#if editingTransaction.transferPair}
+                <p class="month-note" style="margin:0 0 12px;"><i class="fas fa-link"></i> Fa parte di un trasferimento tra conti: importo, data e descrizione vengono aggiornati anche sull'altro movimento, ed eliminandolo si elimina anche l'altro.</p>
+            {/if}
 
             <div class="form-group">
                 <label>Descrizione</label>
@@ -1326,6 +1432,16 @@
 	.bulk-message button { margin-left:auto; background:none; border:none; color:inherit; cursor:pointer; }
 	.rule-hint { display:block; margin-top:4px; font-size:0.75rem; color:var(--accent-blue); }
 	.quick-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+	:global(.type-btn.active[data-type="transfer"]) { background:var(--accent-blue); color:#fff; box-shadow:0 4px 15px rgba(52, 152, 219, 0.3); }
+	.transfer-accounts { display:grid; grid-template-columns:1fr auto 1fr; gap:10px; align-items:end; }
+	.swap-btn { margin-bottom:16px; width:38px; height:38px; border-radius:50%; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--accent-blue); cursor:pointer; }
+	.swap-btn:hover i { transform:rotate(180deg); }
+	.swap-btn i { transition:transform 0.2s; }
+	.transfer-preview { display:flex; flex-direction:column; gap:6px; padding:12px; margin-bottom:16px; border-radius:8px; background:var(--bg-secondary); border:1px dashed var(--accent-blue); font-size:0.9rem; }
+	.transfer-preview small { color:var(--text-muted); font-size:0.78rem; }
+	.transfer-ok { background:rgba(46, 204, 113, 0.12); color:var(--accent-green); padding:10px 12px; border-radius:8px; margin-bottom:14px; font-weight:500; }
+	.muted-note { color:var(--text-muted); font-weight:normal; }
+	:global(.btn-submit.transfer-mode) { background:var(--accent-blue); }
 	.quick-tag { font-size:0.75rem; padding:3px 10px; border-radius:14px; border:1px dashed var(--border-color); background:none; color:var(--text-muted); cursor:pointer; }
 	.quick-tag.on { border-style:solid; border-color:var(--accent-blue); color:var(--accent-blue); background:rgba(67, 97, 238, 0.1); }
 	.finance-row { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap:16px; margin-bottom:16px; align-items:start; }
