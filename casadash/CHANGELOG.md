@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.1
+
+- **Correzione avvio:** la 1.9.0 poteva non partire ("FOREIGN KEY constraint failed" in `seed.js`) se l'utente con id 1 era stato eliminato, quando creava la categoria *Altro* delle entrate che mancava. Ora la categoria viene attribuita a un amministratore esistente.
+
 ## 1.9.0
 
 - **Categorie modificabili davvero:** le categorie predefinite non vengono più ricreate a ogni avvio (una "Cibo" rinominata non ricompare). Rinominare aggiorna anche ricorrenti, regole, budget, scadenze e movimenti nel cestino, non solo i movimenti, e solo del tipo giusto: nulla viene spostato in altre categorie. Gli errori (nome già usato, categoria di riserva) compaiono nel popup, che resta aperto. Eliminare sposta davvero i movimenti in *Altro*. Per ogni categoria si vede quanti movimenti e regole la usano. Creata anche *Altro* delle entrate, che mancava.

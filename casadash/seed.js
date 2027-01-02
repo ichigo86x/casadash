@@ -337,10 +337,13 @@ const checkStmt = db.prepare('SELECT id FROM categories WHERE name = ? AND type 
 // of every form, is always ensured for both types.
 let catAdded = 0;
 const firstInstall = db.prepare('SELECT COUNT(*) AS n FROM categories').get().n === 0;
+// Author of the created categories: an existing administrator (user 1 may have been deleted, and
+// created_by references users), otherwise nobody
+const owner = db.prepare("SELECT id FROM users ORDER BY role = 'admin' DESC, id LIMIT 1").get()?.id ?? null;
 for (const [type, list] of [['expense', expenseCategories], ['income', incomeCategories]]) {
     for (const [name, cat] of Object.entries(list)) {
         if (!firstInstall && name !== 'Altro') continue;
-        if (!checkStmt.get(name, type)) { insertStmt.run(name, type, cat.color, cat.icon, 1); catAdded++; }
+        if (!checkStmt.get(name, type)) { insertStmt.run(name, type, cat.color, cat.icon, owner); catAdded++; }
     }
 }
 console.log(`Added ${catAdded} default categories.`);
