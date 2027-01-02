@@ -163,3 +163,12 @@ export async function financialPosition(
 		hasAccounts: accountTags.length > 0
 	};
 }
+
+/** Expenses of one calendar year by category (transfers excluded). */
+export async function yearExpensesByCategory(year: number): Promise<Map<string, number>> {
+	const rows = await db.select({ category: transactions.category, expense: expenseSum })
+		.from(transactions)
+		.where(and(notTransfer, eq(transactions.type, 'expense'), like(transactions.date, `${year}-%`)))
+		.groupBy(transactions.category);
+	return new Map(rows.map((r) => [r.category, r.expense]));
+}

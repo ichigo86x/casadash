@@ -136,12 +136,18 @@ Non è mai bloccante, decidi tu:
 ### Budget (`/settings/budgets`)
 - Budget **mensile** per categoria e totale.
 - Budget **annuale** totale.
-- Budget **annuale per categoria**.
+- Budget **annuale per categoria**, con spesa dell'anno, percentuale usata e barra (verde, arancio da 80%, rosso oltre il 100%).
+- **Riepilogo dell'anno:** budget annuale totale, **somma dei budget per categoria** (con avviso se supera il totale, o quanto resta non assegnato), speso nell'anno con proiezione a fine anno allo stesso ritmo, speso nell'anno precedente. Barre per speso/totale e per speso nelle categorie con budget/somma dei loro budget.
+- **Suggerimenti dall'anno precedente:** per ogni categoria la spesa dell'anno prima arrotondata per eccesso ai 10 € (ai 100 € per il totale), con *Usa* per compilarla. Segnala anche i budget troppo bassi rispetto all'anno prima o troppo alti rispetto sia all'anno prima sia alla spesa di quest'anno. *Usa i suggerimenti* imposta in un colpo il budget suggerito per tutte le categorie che non ne hanno.
+- Frecce per cambiare anno. I trasferimenti tra conti non contano.
 
 ### Categorie e conti (`/settings/categories`)
 - Categorie di entrata e di uscita con **colore** e **icona** (Font Awesome).
-- Creazione, modifica ed eliminazione.
-- Categorie predefinite create al primo avvio:
+- Creazione, modifica ed eliminazione. Per ogni categoria si vede quanti movimenti e regole la usano.
+- **Rinominare** una categoria aggiorna movimenti, ricorrenti, regole, budget, scadenze e movimenti nel cestino che la usano, senza spostare nulla in altre categorie (solo dello stesso tipo: *Altro* esiste sia per le entrate sia per le uscite). Un nome già usato da un'altra categoria dello stesso tipo viene rifiutato con il motivo.
+- **Eliminare** una categoria sposta i suoi movimenti e ricorrenti in *Altro*, toglie la categoria dalle regole che la assegnavano ed elimina i suoi budget.
+- *Altro* è la categoria di riserva: se ne cambiano colore e icona, ma non si rinomina né si elimina.
+- Categorie predefinite create **solo alla prima installazione** (poi si possono rinominare o eliminare senza che ricompaiano al riavvio; solo *Altro* viene sempre ricreata se manca):
   - **Uscite:** Cibo, Trasporti, Intrattenimento, Utenze, Shopping, Salute, Casa, Istruzione, Altro.
   - **Entrate:** Stipendio, Freelance, Investimenti, Vendite, Bonus, Rimborsi, Altro.
 - Elenco dei **conti**, vedi [Conti e trasferimenti](#conti-e-trasferimenti).
@@ -198,6 +204,7 @@ rest:
 ```
 
 ### Interfaccia
+- **Menu superiore:** le pagine d'uso quotidiano (Dashboard, Report, Importa, Budget, Obiettivi, Scadenze, Patrimonio) sono sempre visibili; configurazione e amministrazione (Categorie e conti, Regole, Ricorrenti, Famiglia, MFA e, per gli amministratori, Dati, Banche, Registro) stanno nel menu *Impostazioni*. Sotto i 1500 px di larghezza le voci mostrano solo l'icona, sotto i 900 px vanno su una seconda riga.
 - Tema **scuro e chiaro**, con la preferenza salvata nel browser.
 - **PWA**: con `manifest.json` è installabile sulla schermata home dello smartphone.
 - Interfaccia in italiano.
@@ -246,6 +253,7 @@ Il repository segue il formato dei **repository di add-on Home Assistant**: nell
         ├── hooks.server.ts   # Sessione, controllo accessi, attività orarie (ricorrenti, backup)
         ├── lib/dates.ts      # Date locali e calcolo delle scadenze ricorrenti
         ├── lib/transfers.ts  # Tag "Trasferimento", conto di un movimento, trasferimenti tra conti (condiviso con il browser)
+        ├── lib/budget.ts     # Suggerimenti e confronti dei budget annuali (puro, testato)
         ├── lib/import.ts     # Lettura dei CSV bancari: separatore, date, importi, colonne
         ├── lib/rules.ts      # Confronto delle regole automatiche (condiviso con il browser)
         ├── lib/server/
@@ -469,7 +477,7 @@ npm run dev          # esegue seed.js e avvia Vite su http://localhost:8081
 | `npm start` | Avvio di produzione tramite `start.mjs` |
 | `npm run seed` | Solo migrazioni e dati iniziali |
 | `npm run check` | Type-check con svelte-check |
-| `npm test` | Test unitari (Vitest): validazioni, CSRF, importazione, trasferimenti, rilevamento abbonamenti, anomalie, OCR, Open Banking |
+| `npm test` | Test unitari (Vitest): validazioni, CSRF, importazione, trasferimenti, budget, rilevamento abbonamenti, anomalie, OCR, Open Banking |
 | `npm run lint` / `npm run format` | Prettier |
 | `npm run db:generate` / `db:migrate` / `db:push` / `db:studio` | drizzle-kit |
 

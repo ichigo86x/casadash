@@ -27,6 +27,8 @@
         'import.done': 'Importazione',
         'import.undone': 'Importazione annullata',
         'import.edited': 'Importazione modificata',
+        'category.renamed': 'Categoria rinominata',
+        'category.deleted': 'Categoria eliminata',
         'import.replaced': 'Movimenti sostituiti da importazione',
         'transaction.replaced': 'Movimento sostituito',
         'bank.conflict_resolved': 'Possibile doppione risolto'

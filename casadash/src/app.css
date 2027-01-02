@@ -127,7 +127,70 @@ body {
 .nav-center {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
+    flex: 1;
+    min-width: 0;
+    margin: 0 12px;
+}
+
+.nav-center .nav-link { white-space: nowrap; }
+
+/* Settings dropdown: positioned on the bar (sticky), so a scrolling nav-center on phones does not clip it */
+.nav-more { position: static; }
+.nav-more > summary { list-style: none; cursor: pointer; user-select: none; }
+.nav-more > summary::-webkit-details-marker { display: none; }
+.nav-caret { font-size: 0.65rem; transition: transform 0.15s; }
+.nav-more[open] .nav-caret { transform: rotate(180deg); }
+.nav-menu {
+    position: absolute;
+    top: calc(100% - 4px);
+    right: 24px;
+    min-width: 220px;
+    padding: 6px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 200;
+}
+.nav-menu-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 0.88rem;
+    white-space: nowrap;
+}
+.nav-menu-link i { width: 16px; text-align: center; color: var(--text-muted); }
+.nav-menu-link:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.nav-menu-link.active { color: var(--accent-blue); font-weight: 600; }
+.nav-menu-link.active i { color: var(--accent-blue); }
+
+/* Medium screens (small laptops, tablets in landscape): icons only for the main links */
+@media (max-width: 1500px) and (min-width: 641px) {
+    .nav-center > .nav-link span { display: none; }
+    .nav-center > .nav-link { padding: 8px 12px; }
+    .nav-user-name { display: none; }
+}
+
+/* Tablets in portrait: not even the icons fit beside brand and buttons, so they get their own row */
+@media (max-width: 900px) and (min-width: 641px) {
+    .top-nav { flex-wrap: wrap; gap: 8px; }
+    .nav-right { margin-left: auto; }
+    .nav-center {
+        order: 3;
+        flex: 0 0 100%;
+        margin: 0;
+        padding-top: 6px;
+        border-top: 1px solid var(--border-color);
+    }
 }
 
 .nav-link {
@@ -1380,6 +1443,8 @@ tr:hover {
 
     .nav-center {
         order: 3;
+        flex: 0 0 100%;
+        margin: 5px 0 0;
         width: 100%;
         justify-content: space-between;
         margin-top: 5px;

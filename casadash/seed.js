@@ -330,14 +330,18 @@ const incomeCategories = {
 };
 
 const insertStmt = db.prepare('INSERT INTO categories (name, type, color, icon, created_by) VALUES (?, ?, ?, ?, ?)');
-const checkStmt = db.prepare('SELECT id FROM categories WHERE name = ? LIMIT 1');
+const checkStmt = db.prepare('SELECT id FROM categories WHERE name = ? AND type = ? LIMIT 1');
 
+// The defaults are created only on a new install: afterwards the family renames or deletes them freely
+// (re-adding missing ones at every start would bring back a renamed "Cibo"). Only "Altro", the fallback
+// of every form, is always ensured for both types.
 let catAdded = 0;
-for (const [name, cat] of Object.entries(expenseCategories)) {
-    if (!checkStmt.get(name)) { insertStmt.run(name, 'expense', cat.color, cat.icon, 1); catAdded++; }
-}
-for (const [name, cat] of Object.entries(incomeCategories)) {
-    if (!checkStmt.get(name)) { insertStmt.run(name, 'income', cat.color, cat.icon, 1); catAdded++; }
+const firstInstall = db.prepare('SELECT COUNT(*) AS n FROM categories').get().n === 0;
+for (const [type, list] of [['expense', expenseCategories], ['income', incomeCategories]]) {
+    for (const [name, cat] of Object.entries(list)) {
+        if (!firstInstall && name !== 'Altro') continue;
+        if (!checkStmt.get(name, type)) { insertStmt.run(name, type, cat.color, cat.icon, 1); catAdded++; }
+    }
 }
 console.log(`Added ${catAdded} default categories.`);
 

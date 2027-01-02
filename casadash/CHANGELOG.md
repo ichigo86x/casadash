@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0
+
+- **Categorie modificabili davvero:** le categorie predefinite non vengono più ricreate a ogni avvio (una "Cibo" rinominata non ricompare). Rinominare aggiorna anche ricorrenti, regole, budget, scadenze e movimenti nel cestino, non solo i movimenti, e solo del tipo giusto: nulla viene spostato in altre categorie. Gli errori (nome già usato, categoria di riserva) compaiono nel popup, che resta aperto. Eliminare sposta davvero i movimenti in *Altro*. Per ogni categoria si vede quanti movimenti e regole la usano. Creata anche *Altro* delle entrate, che mancava.
+- **Budget annuale, riepilogo:** somma dei budget per categoria confrontata con il budget totale, spesa dell'anno con proiezione a fine anno, barre di avanzamento per categoria e per il totale.
+- **Suggerimenti dall'anno precedente** per ogni categoria e per il totale, con *Usa* e *Usa i suggerimenti* per le categorie senza budget.
+- **Menu superiore:** non esce più dallo schermo. Le pagine di configurazione sono nel menu *Impostazioni*; su schermi medi solo icone, sui tablet in verticale una seconda riga.
+- Dashboard su smartphone: il selettore Uscita/Entrata/Trasferimento non allarga più la pagina.
+
 ## 1.8.0
 
 - **Trasferimenti tra conti in un passo:** nella dashboard il nuovo tipo *Trasferimento* (anche dal pulsante rapido) chiede *da* quale conto *a* quale e crea da solo l'uscita e l'entrata. I due movimenti sono collegati: modificandone uno si aggiorna l'altro, eliminandone uno si eliminano entrambi.

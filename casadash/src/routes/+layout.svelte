@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { base } from '$app/paths';
 	import { page } from '$app/stores';
+	import { afterNavigate } from '$app/navigation';
 	import '../app.css';
 	import '../custom.css';
 	let { data, children } = $props();
@@ -9,6 +10,37 @@
     // route.id is independent of the Home Assistant Ingress prefix, unlike url.pathname
     let routeId = $derived($page.route.id ?? '');
     let isLoginPage = $derived(routeId.startsWith('/login'));
+
+    type NavLink = { href: string; label: string; icon: string; exact?: boolean };
+    const mainLinks: NavLink[] = [
+        { href: '/', label: 'Dashboard', icon: 'fa-home', exact: true },
+        { href: '/reports', label: 'Report', icon: 'fa-chart-bar' },
+        { href: '/import', label: 'Importa', icon: 'fa-file-import' },
+        { href: '/settings/budgets', label: 'Budget', icon: 'fa-bullseye' },
+        { href: '/goals', label: 'Obiettivi', icon: 'fa-piggy-bank' },
+        { href: '/deadlines', label: 'Scadenze', icon: 'fa-calendar-check' },
+        { href: '/wealth', label: 'Patrimonio', icon: 'fa-landmark' }
+    ];
+    let settingsLinks: NavLink[] = $derived([
+        { href: '/settings/categories', label: 'Categorie e conti', icon: 'fa-tags' },
+        { href: '/settings/rules', label: 'Regole', icon: 'fa-magic' },
+        { href: '/settings/recurring', label: 'Ricorrenti', icon: 'fa-sync-alt' },
+        { href: '/settings/users', label: 'Famiglia', icon: 'fa-users' },
+        { href: '/settings/mfa', label: 'MFA', icon: 'fa-shield-alt' },
+        ...(data.user?.role === 'admin' ? [
+            { href: '/settings/backup', label: 'Dati e backup', icon: 'fa-archive' },
+            { href: '/settings/bank', label: 'Banche', icon: 'fa-university' },
+            { href: '/settings/audit', label: 'Registro', icon: 'fa-clipboard-list' }
+        ] : [])
+    ]);
+    const isActive = (l: NavLink) => (l.exact ? routeId === l.href : routeId.startsWith(l.href));
+
+    // The settings menu closes after choosing a page, and when clicking elsewhere
+    let moreMenu: HTMLDetailsElement | undefined = $state();
+    afterNavigate(() => { if (moreMenu) moreMenu.open = false; });
+    function closeMenuOutside(e: MouseEvent) {
+        if (moreMenu?.open && !moreMenu.contains(e.target as Node)) moreMenu.open = false;
+    }
 
     import { onMount } from 'svelte';
     let isDarkTheme = $state(true);
@@ -37,6 +69,8 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 </svelte:head>
 
+<svelte:window onclick={closeMenuOutside} onkeydown={(e) => { if (e.key === 'Escape' && moreMenu) moreMenu.open = false; }} />
+
 <div class="app-wrapper">
     <!-- Top Navigation -->
     {#if !isLoginPage}
@@ -46,53 +80,22 @@
             <span class="nav-brand">CasaDash</span>
         </div>
         <div class="nav-center">
-            <a href="{base}/" class="nav-link {routeId === '/' ? 'active' : ''}">
-                <i class="fas fa-home"></i> <span>Dashboard</span>
-            </a>
-            <a href="{base}/reports" class="nav-link {routeId.startsWith('/reports') ? 'active' : ''}">
-                <i class="fas fa-chart-bar"></i> <span>Report</span>
-            </a>
-            <a href="{base}/import" class="nav-link {routeId.startsWith('/import') ? 'active' : ''}">
-                <i class="fas fa-file-import"></i> <span>Importa</span>
-            </a>
-            <a href="{base}/settings/categories" class="nav-link {routeId.startsWith('/settings/categories') ? 'active' : ''}">
-                <i class="fas fa-tags"></i> <span>Categorie</span>
-            </a>
-            <a href="{base}/settings/rules" class="nav-link {routeId.startsWith('/settings/rules') ? 'active' : ''}">
-                <i class="fas fa-magic"></i> <span>Regole</span>
-            </a>
-            <a href="{base}/settings/budgets" class="nav-link {routeId.startsWith('/settings/budgets') ? 'active' : ''}">
-                <i class="fas fa-bullseye"></i> <span>Budget</span>
-            </a>
-            <a href="{base}/goals" class="nav-link {routeId.startsWith('/goals') ? 'active' : ''}">
-                <i class="fas fa-piggy-bank"></i> <span>Obiettivi</span>
-            </a>
-            <a href="{base}/settings/recurring" class="nav-link {routeId.startsWith('/settings/recurring') ? 'active' : ''}">
-                <i class="fas fa-sync-alt"></i> <span>Ricorrenti</span>
-            </a>
-            <a href="{base}/deadlines" class="nav-link {routeId.startsWith('/deadlines') ? 'active' : ''}">
-                <i class="fas fa-calendar-check"></i> <span>Scadenze</span>
-            </a>
-            <a href="{base}/wealth" class="nav-link {routeId.startsWith('/wealth') ? 'active' : ''}">
-                <i class="fas fa-landmark"></i> <span>Patrimonio</span>
-            </a>
-            <a href="{base}/settings/users" class="nav-link {routeId.startsWith('/settings/users') ? 'active' : ''}">
-                <i class="fas fa-users"></i> <span>Famiglia</span>
-            </a>
-            <a href="{base}/settings/mfa" class="nav-link {routeId.startsWith('/settings/mfa') ? 'active' : ''}">
-                <i class="fas fa-shield-alt"></i> <span>MFA</span>
-            </a>
-            {#if data.user?.role === 'admin'}
-            <a href="{base}/settings/backup" class="nav-link {routeId.startsWith('/settings/backup') ? 'active' : ''}">
-                <i class="fas fa-archive"></i> <span>Dati</span>
-            </a>
-            <a href="{base}/settings/bank" class="nav-link {routeId.startsWith('/settings/bank') ? 'active' : ''}">
-                <i class="fas fa-university"></i> <span>Banche</span>
-            </a>
-            <a href="{base}/settings/audit" class="nav-link {routeId.startsWith('/settings/audit') ? 'active' : ''}">
-                <i class="fas fa-clipboard-list"></i> <span>Registro</span>
-            </a>
-            {/if}
+            {#each mainLinks as l}
+                <a href="{base}{l.href}" class="nav-link {isActive(l) ? 'active' : ''}" title={l.label}>
+                    <i class="fas {l.icon}"></i> <span>{l.label}</span>
+                </a>
+            {/each}
+            <!-- Configuration and administration pages: grouped so the bar fits on any screen -->
+            <details class="nav-more" bind:this={moreMenu}>
+                <summary class="nav-link {settingsLinks.some(isActive) ? 'active' : ''}" title="Impostazioni">
+                    <i class="fas fa-cog"></i> <span>Impostazioni</span> <i class="fas fa-chevron-down nav-caret"></i>
+                </summary>
+                <div class="nav-menu">
+                    {#each settingsLinks as l}
+                        <a href="{base}{l.href}" class="nav-menu-link {isActive(l) ? 'active' : ''}"><i class="fas {l.icon}"></i> {l.label}</a>
+                    {/each}
+                </div>
+            </details>
         </div>
         <div class="nav-right" style="display:flex; align-items:center; gap:5px;">
             <button class="nav-link" onclick={() => window.location.reload()} style="background:none; border:none; cursor:pointer;" title="Ricarica Pagina">

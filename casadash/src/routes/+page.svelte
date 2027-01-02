@@ -1432,6 +1432,9 @@
 	.bulk-message button { margin-left:auto; background:none; border:none; color:inherit; cursor:pointer; }
 	.rule-hint { display:block; margin-top:4px; font-size:0.75rem; color:var(--accent-blue); }
 	.quick-tags { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+	/* Three types on a phone: the buttons shrink instead of widening the form */
+	.type-toggle .type-btn { min-width:0; white-space:nowrap; }
+	@media (max-width: 640px) { .type-toggle .type-btn { padding:10px 6px; font-size:0.8rem; gap:4px; } }
 	:global(.type-btn.active[data-type="transfer"]) { background:var(--accent-blue); color:#fff; box-shadow:0 4px 15px rgba(52, 152, 219, 0.3); }
 	.transfer-accounts { display:grid; grid-template-columns:1fr auto 1fr; gap:10px; align-items:end; }
 	.swap-btn { margin-bottom:16px; width:38px; height:38px; border-radius:50%; border:1px solid var(--border-color); background:var(--bg-secondary); color:var(--accent-blue); cursor:pointer; }
